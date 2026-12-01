@@ -1,0 +1,2 @@
+go test fuzz v1
+string("0>0:!0000.00N0070x0.00W0")

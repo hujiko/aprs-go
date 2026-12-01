@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.24.x", stable]
+    steps:
+      - name: Check out source and history
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: |
+            go.mod
+            examples/create-afsk-stream/go.mod
+            examples/create-afsk-stream/go.sum
+
+      - name: Check Go formatting
+        run: |
+          unformatted="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
+          if [ -n "$unformatted" ]; then
+            echo "These Go files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Test root module and collect coverage
+        run: |
+          library_packages="$(go list -f '{{.ImportPath}}' ./packet ./tnc2 ./ax25 ./afsk ./kiss ./aprs-is | paste -sd, -)"
+          go test ./... -coverpkg="$library_packages" -coverprofile="$RUNNER_TEMP/coverage.out"
+
+      - name: Install ALSA development headers
+        run: sudo apt-get update && sudo apt-get install --yes libasound2-dev
+
+      - name: Test the standalone audio example module
+        run: go -C examples/create-afsk-stream test ./...
+
+      - name: Run go vet
+        run: |
+          go vet ./...
+          go -C examples/create-afsk-stream vet ./...
+
+      - name: Fuzz protocol parsers
+        run: |
+          for target in FuzzParse FuzzParseAX25 FuzzParseAX25Bits FuzzParseNRZI FuzzParseKISSFrame; do
+            go test ./tnc2 -run='^$' -fuzz="^${target}$" -fuzztime=2s
+          done
+
+      - name: Require at least 90% library coverage
+        run: |
+          library_packages="$(go list -f '{{.ImportPath}}' ./packet ./tnc2 ./ax25 ./afsk ./kiss ./aprs-is | paste -sd, -)"
+          awk -v packages="$library_packages" '
+            BEGIN {
+              package_count = split(packages, library, /[,[:space:]]+/)
+            }
+            NR > 1 && NF >= 3 {
+              for (i = 1; i <= package_count; i++) {
+                if (index($1, library[i] "/") == 1) {
+                  if (!($1 in block_statements)) {
+                    block_statements[$1] = $2
+                    statements += $2
+                  }
+                  if ($3 > 0) covered_blocks[$1] = 1
+                  next
+                }
+              }
+            }
+            END {
+              for (block in block_statements) {
+                if (covered_blocks[block]) covered += block_statements[block]
+              }
+              if (statements == 0) {
+                print "No library coverage data found."
+                exit 2
+              }
+              printf "Library coverage: %.2f%% (%d/%d statements)\n", covered * 100 / statements, covered, statements
+              if (covered * 100 < statements * 90) {
+                print "Library coverage must be at least 90%."
+                exit 1
+              }
+            }
+          ' "$RUNNER_TEMP/coverage.out"

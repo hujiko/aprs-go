@@ -133,10 +133,8 @@ func TestParsedPacketHeaderEditsUsePublicFields(t *testing.T) {
 }
 
 // TestTypedParserFallbacksAndTimestampedPosition checks that a timestamped position retains its
-// timestamp type and comment, while an item with an invalid position returns an error. It also
-// verifies unknown information becomes a generic beacon with raw text preserved, exercises positive
-// and negative beacon/q-construct classifications, and confirms malformed control-byte Mic-E input
-// falls back to a generic packet without making Parse fail.
+// timestamp type and comment, exercises beacon/q-construct classifications, and confirms malformed
+// control-byte Mic-E input is retained as an opaque status packet.
 func TestTypedParserFallbacksAndTimestampedPosition(t *testing.T) {
 	_, itemErr := decodeItem(Base{}, ")ITEM!short")
 	assertExactError(t, itemErr, "aprs: position payload is too short")
@@ -154,9 +152,9 @@ func TestTypedParserFallbacksAndTimestampedPosition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beacon, ok := result.Packet.(*BeaconPacket)
-	if !ok || beacon.UnparsedInfo != "nknown-format" {
-		t.Errorf("beacon fallback = %#v", result.Packet)
+	status, ok := result.Packet.(*StatusPacket)
+	if !ok || !status.OpaqueFallback || status.Status != "unknown-format" {
+		t.Errorf("opaque status fallback = %#v", result.Packet)
 	}
 	if !isBeaconDestination("CQ") || isBeaconDestination("N0CALL") {
 		t.Error("beacon destination classification did not distinguish a beacon alias")
@@ -174,14 +172,16 @@ func TestTypedParserFallbacksAndTimestampedPosition(t *testing.T) {
 	}
 
 	invalidMicE := string([]byte{0x1c}) + "short"
-	if packet, err := ParseStrict("N0CALL>APRS:" + invalidMicE); err == nil || packet != nil {
-		t.Errorf("ParseStrict(malformed Mic-E) = %v, %v; want an error", packet, err)
+	if packet, err := ParseStrict("N0CALL>APRS:" + invalidMicE); err != nil {
+		t.Errorf("ParseStrict(malformed Mic-E) error = %v; want opaque status fallback", err)
+	} else if status, ok := packet.(*StatusPacket); !ok || !status.OpaqueFallback || status.Status != invalidMicE {
+		t.Errorf("ParseStrict(malformed Mic-E) = %#v; want opaque status fallback", packet)
 	}
 	result, err = ParseDetailed("N0CALL>APRS:" + invalidMicE)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := result.Packet.(*GenericPacket); !ok {
-		t.Errorf("invalid control-character Mic-E packet type = %T", result.Packet)
+	if status, ok := result.Packet.(*StatusPacket); !ok || !status.OpaqueFallback || status.Status != invalidMicE {
+		t.Errorf("invalid control-character Mic-E packet = %#v, want opaque status preserving bytes", result.Packet)
 	}
 }

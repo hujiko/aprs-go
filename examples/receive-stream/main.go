@@ -48,23 +48,23 @@ func main() {
 
 	for {
 		// Next blocks until a packet arrives, the connection ends, or ctx is
-		// cancelled. The stream returns parsed packets, ready to inspect.
-		packet, err := stream.Next()
+		// cancelled. Its result includes the packet and decoder status.
+		result, err := stream.Next()
 		if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 			return
 		}
 		if err != nil {
 			log.Fatal(err)
 		}
+		packet := result.Packet
 		// Every packet exposes common header fields. Its concrete type has
 		// additional decoded attributes, such as message text or coordinates.
 		common := packet.HeaderMetadata()
 		fmt.Printf("type %q, source %s, destination %s\n",
 			packet.PacketType(), common.Source, common.Destination)
 
-		// Next returns the Packet interface. ParseStrict creates a different concrete
-		// struct for each APRS packet type; this type switch checks which one
-		// arrived so the matching struct's fields can be accessed.
+		// The packet field is a Packet interface. This type switch checks which
+		// concrete struct arrived so its decoded fields can be accessed.
 		switch typedPacket := packet.(type) {
 		case *packetmodel.MessagePacket:
 			// MessagePacket exposes the addressee, text, and optional message ID.

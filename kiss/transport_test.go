@@ -106,8 +106,13 @@ func TestKISSAndNRZIRoundTripPacketTypes(t *testing.T) {
 			}
 		})
 	}
-	if packet, err := ParseStrict("N0CALL>APRS:~unknown"); err == nil || packet != nil {
-		t.Errorf("ParseStrict(unknown DTI) = %v, %v; want an error", packet, err)
+	packet, err := ParseStrict("N0CALL>APRS:~unknown")
+	if err != nil {
+		t.Fatalf("ParseStrict(unknown DTI): %v", err)
+	}
+	status, ok := packet.(*StatusPacket)
+	if !ok || !status.OpaqueFallback || status.Status != "~unknown" {
+		t.Errorf("ParseStrict(unknown DTI) = %#v, want opaque status preserving information", packet)
 	}
 }
 

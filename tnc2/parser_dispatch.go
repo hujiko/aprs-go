@@ -92,13 +92,26 @@ var packetDecoders = []decoderDescriptor{
 // registry. Fallback outcomes are explicit and do not infer status from models.
 func decodePacketValue(base packetBase, info string, depth int) decodeOutcome {
 	if decoder, ok := decoderForInformationField(info); ok {
-		return decoder(base, info, depth)
+		decoded := decoder(base, info, depth)
+		if decoded.status == DecodePartial && isBeaconDestination(base.Destination) {
+			return decodeOpaqueStatus(base, info)
+		}
+		return decoded
 	}
-	if isBeaconDestination(base.Destination) {
-		packet := &beaconPacket{GenericPacket: genericPacket{Base: base, UnparsedInfo: strings.TrimPrefix(info, string(base.DataTypeID))}}
-		return partialDecode(packet, "beacon payload was preserved without structured decoding")
+	// APRS 1.2 permits applications to handle otherwise unrecognized packets
+	// as status reports. Preserve the full information field, including its DTI.
+	return decodeOpaqueStatus(base, info)
+}
+
+func decodeOpaqueStatus(base packetBase, info string) decodeOutcome {
+	packet := &statusPacket{Base: base, Status: info, OpaqueFallback: true}
+	// APRS 1.2 permits treating otherwise unrecognized packets as status
+	// reports. Keep every original byte, including non-printable payload bytes,
+	// so marshaling can reproduce the received information field exactly.
+	if info != "" {
+		return opaqueDecode(packet)
 	}
-	return unknownDecode(unparsedGeneric(base, info))
+	return partialDecode(unparsedGeneric(base, info), "empty information field cannot be represented as a status fallback")
 }
 
 func decoderForInformationField(info string) (packetDecoder, bool) {
@@ -139,6 +152,10 @@ func typedDecode(packet packetmodel.Packet) decodeOutcome {
 	return decodeOutcome{packet: packet, status: DecodeTyped}
 }
 
+func opaqueDecode(packet packetmodel.Packet) decodeOutcome {
+	return decodeOutcome{packet: packet, status: DecodeOpaque}
+}
+
 func partialDecode(packet packetmodel.Packet, warning string) decodeOutcome {
 	return decodeOutcome{packet: packet, status: DecodePartial, warnings: []string{warning}}
 }
@@ -148,16 +165,22 @@ func unknownDecode(packet packetmodel.Packet) decodeOutcome {
 }
 
 func knownFallback(base packetBase, info string) decodeOutcome {
-	return partialDecode(unparsedGeneric(base, info), fmt.Sprintf("payload for DTI %q was preserved as generic data", base.DataTypeID))
+	return decodeOpaqueStatus(base, info)
 }
 
 func decodePositionPacket(base packetBase, info string, _ int) decodeOutcome {
 	packet := &positionPacket{Base: base}
 	if err := decodePosition(packet, info); err != nil {
 		if strings.HasPrefix(info, "!") {
-			return partialDecode(newRawWeatherPacket(base, "!", strings.TrimPrefix(info, "!")), "raw weather payload was preserved without structured decoding")
+			// `!` is also a defined DTI for vendor-specific raw weather reports.
+			// If this payload is not a valid complete position, preserve it as raw
+			// weather. The raw format is opaque, but valid and losslessly encodable.
+			return typedDecode(newRawWeatherPacket(base, "!", strings.TrimPrefix(info, "!")))
 		}
 		return knownFallback(base, info)
+	}
+	if (info[0] == '/' || info[0] == '@') && len(info) >= 8 && info[7] == 'z' && packet.TimestampType == "h" {
+		return partialDecode(packet, fmt.Sprintf("nonstandard position timestamp %q was interpreted as HHMMSS", info[1:8]))
 	}
 	return typedDecode(packet)
 }
@@ -202,15 +225,10 @@ func decodeThirdPartyPacket(base packetBase, info string, depth int) decodeOutco
 	if err != nil {
 		return knownFallback(base, info)
 	}
-	packet := &thirdPartyPacket{Base: base, Inner: inner.packet}
 	if inner.status != DecodeTyped {
-		warning := "encapsulated packet was only partially decoded"
-		if len(inner.warnings) > 0 {
-			warning += ": " + inner.warnings[0]
-		}
-		return partialDecode(packet, warning)
+		return knownFallback(base, info)
 	}
-	return typedDecode(packet)
+	return typedDecode(&thirdPartyPacket{Base: base, Inner: inner.packet})
 }
 
 func decodeUserDefinedPacket(base packetBase, info string, _ int) decodeOutcome {
@@ -282,7 +300,7 @@ func decodeNMEAPacket(base packetBase, info string, _ int) decodeOutcome {
 	if packet, err := decodeNMEA(base, info); err == nil {
 		return typedDecode(packet)
 	}
-	return partialDecode(newRawWeatherPacket(base, "$", strings.TrimPrefix(info, "$")), "NMEA payload was preserved without structured decoding")
+	return knownFallback(base, info)
 }
 
 func decodeMicEPacket(base packetBase, info string, _ int) decodeOutcome {

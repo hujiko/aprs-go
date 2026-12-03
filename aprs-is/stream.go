@@ -256,22 +256,26 @@ func writeStreamLogin(conn net.Conn, config StreamConfig) error {
 	return nil
 }
 
-// Next returns the next matching packet. APRS-IS comment lines and packets
-// rejected by the configured filter are skipped. A malformed packet is
-// returned as an error; callers may call Next again to continue reading.
+// Next returns the detailed result for the next matching packet. Decoder
+// status and warnings are available even when a packet was only partially
+// decoded. APRS-IS comment lines and packets rejected by the configured filter
+// are skipped. Malformed TNC2 framing is returned as an error; callers may call
+// Next again to continue reading.
 // Only one goroutine may call Next or NextWithRaw at a time.
-func (stream *Stream) Next() (packetmodel.Packet, error) {
-	_, packet, err := stream.NextWithRaw()
-	return packet, err
+func (stream *Stream) Next() (tnc2.ParseResult, error) {
+	_, result, err := stream.NextWithRaw()
+	return result, err
 }
 
-// NextWithRaw returns the TNC2 text line and the next matching parsed packet.
-// The raw line is also returned when parsing fails, allowing callers to log or
-// preserve malformed input. It is empty for EOF, cancellation, and read errors.
-// APRS-IS comments and packets rejected by the filter are skipped.
-func (stream *Stream) NextWithRaw() (string, packetmodel.Packet, error) {
+// NextWithRaw returns the TNC2 text line and the next matching detailed parse
+// result. The raw line is also returned when parsing fails, allowing callers to
+// log or preserve malformed input. The result includes decoder status and
+// warnings for partially decoded packets. The raw line is empty for EOF,
+// cancellation, and read errors. APRS-IS comments and packets rejected by the
+// filter are skipped.
+func (stream *Stream) NextWithRaw() (string, tnc2.ParseResult, error) {
 	if stream == nil || stream.scan == nil {
-		return "", nil, errors.New("aprs: nil stream")
+		return "", tnc2.ParseResult{}, errors.New("aprs: nil stream")
 	}
 	for {
 		var raw string
@@ -283,31 +287,33 @@ func (stream *Stream) NextWithRaw() (string, packetmodel.Packet, error) {
 		} else {
 			break
 		}
-		line := strings.TrimSpace(raw)
-		if line == "" {
+		// Trim only for blank-line and comment detection. Packet whitespace is
+		// information-field data and must survive parsing and re-encoding.
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "#") {
+		if strings.HasPrefix(trimmed, "#") {
 			if stream.onComment != nil {
-				stream.onComment(line)
+				stream.onComment(trimmed)
 			}
 			continue
 		}
-		packet, err := tnc2.ParseStrict(line)
+		result, err := tnc2.ParseDetailed(raw)
 		if err != nil {
-			return raw, nil, fmt.Errorf("aprs: parse stream packet: %w", err)
+			return raw, tnc2.ParseResult{}, fmt.Errorf("aprs: parse stream packet: %w", err)
 		}
-		if stream.filter.Match(packet) {
-			return raw, packet, nil
+		if stream.filter.Match(result.Packet) {
+			return raw, result, nil
 		}
 	}
 	if err := stream.ctx.Err(); err != nil {
-		return "", nil, err
+		return "", tnc2.ParseResult{}, err
 	}
 	if err := stream.scan.Err(); err != nil {
-		return "", nil, fmt.Errorf("aprs: read stream: %w", err)
+		return "", tnc2.ParseResult{}, fmt.Errorf("aprs: read stream: %w", err)
 	}
-	return "", nil, io.EOF
+	return "", tnc2.ParseResult{}, io.EOF
 }
 
 // Close cancels the stream and closes its network connection. It is safe to

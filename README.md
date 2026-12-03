@@ -146,75 +146,53 @@ func main() {
 }
 ```
 
-`Parse` returns a `Packet` and an error. It returns an error for malformed,
-unknown, or partially decoded packets. Unsupported optional suffix data in
-otherwise valid weather and Mic-E packets is discarded.
+`ParseStrict` returns unknown or malformed information fields with valid TNC2
+framing as opaque `*packet.StatusPacket` fallbacks. They preserve the original
+bytes, including the DTI and non-printable data, for lossless re-encoding.
+Malformed headers, empty information fields, embedded line breaks, and certain
+partial interpretations still make `ParseStrict` return an error.
 
-Use `ParseDetailed` when you need to inspect unknown or partially decoded
-packets. Its `Status` and `Warnings` describe the decoder result. Unknown DTIs
-are available as a `*packet.GenericPacket`, with their DTI and payload in
-`DataTypeID` and `UnparsedInfo`. Opaque data addressed to a beacon destination
-is returned as a `*packet.BeaconPacket` with `DecodePartial` status.
-`ParseStrict` has the same behavior as `Parse` and rejects unknown or partial
-results.
+Use `ParseDetailed` to inspect decoder status, warnings, and `ParsedAsStrict`.
+`ParseFields` parses information fields already separated by a transport decoder.
 
-Type-assert the returned value to a `*packet.PositionPacket`,
-`*packet.MessagePacket`, `*packet.ObjectPacket`, `*packet.StatusPacket`, or
-another concrete type as appropriate.
-
-The `ax25` package parses a byte-level AX.25 APRS UI frame with opening and closing
-`0x7e` flags and a valid FCS. It returns the same packet types as `tnc2.ParseStrict`.
-`ax25.MarshalAX25` encodes a packet in that format. TNC2 output remains available
-through `tnc2.Marshal`.
-
-The `tnc2` package owns APRS text parsing and encoding. It exposes `ParseDetailed`,
-`ParseStrict`, `ParseFields`, and `Marshal`.
-`MarshalFields` returns a strictly validated packet header and information-field
-bytes for binary codecs such as AX.25.
-
-`ax25.MarshalAX25Bits` also encodes a packet as transmission-order bits, including
-the opening and closing flags and AX.25 bit stuffing. Each bit is represented
-by a `bool` (`false` is 0, `true` is 1). AX.25 fields are emitted least-
-significant bit first, except for the FCS, which is most-significant bit first.
-`ax25.ParseAX25Bits` removes bit stuffing and parses the same bitstream format.
-The `afsk` package provides `MarshalNRZI` for the corresponding NRZI level stream, starting at a low
-level and toggling for each zero bit. `afsk.ParseNRZI` accepts either signal
-polarity, decodes the levels, and parses the AX.25 packet.
-
-The `kiss` package wraps the packet as a KISS data frame on port 0 with
-`MarshalFrame`; `MarshalFrameOnPort` allows selecting ports 0 through 15. KISS frames carry
-the AX.25 fields without HDLC flags or FCS, since the TNC adds them. KISS
-special bytes are escaped automatically. `ParseFrame` removes framing and
-escaping and returns both the packet and the KISS port.
-
-`afsk.MarshalAFSK` creates mono, signed 16-bit PCM samples for 1200-baud Bell 202
-AFSK. The sample rate is selected by the caller and must be at least 8000 Hz.
-NRZI high levels use the 1200 Hz mark tone and low levels use the 2200 Hz space
-tone. The samples contain the AX.25 opening and closing flags, but no leading
-or trailing silence.
+The library also supports AX.25 frames and bitstreams, KISS frames, NRZI, and
+AFSK. See the examples below for the corresponding `ax25`, `kiss`, and `afsk` APIs.
 
 ```go
+package main
+
 import (
 	"log"
 
 	"github.com/hujiko/aprs-go/ax25"
+	"github.com/hujiko/aprs-go/packet"
 	"github.com/hujiko/aprs-go/tnc2"
 )
 
-var frame []byte // AX.25 frame octets from an AX.25-capable interface
+func main() {
+	status := &packet.StatusPacket{
+		Base:   packet.Base{Header: packet.Header{Source: "N0CALL", Destination: "APRS"}},
+		Status: "AX.25 round trip",
+	}
+	frame, err := ax25.MarshalAX25(status)
+	if err != nil {
+		log.Fatal(err)
+	}
 
-packet, err := ax25.ParseAX25(frame)
-if err != nil {
-    log.Fatal(err)
-}
+	packet, err := ax25.ParseAX25(frame)
+	if err != nil {
+		log.Fatal(err)
+	}
 
-tnc2Line, err := tnc2.Marshal(packet)
-if err != nil {
-    log.Fatal(err)
-}
-outFrame, err := ax25.MarshalAX25(packet)
-if err != nil {
-    log.Fatal(err)
+	tnc2Line, err := tnc2.Marshal(packet)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Print(tnc2Line)
+	_, err = ax25.MarshalAX25(packet)
+	if err != nil {
+		log.Fatal(err)
+	}
 }
 ```
 
@@ -241,6 +219,11 @@ go run ./cmd/aprs-parse -errors-only < packets.txt
 ```
 
 ## Stream packets from APRS-IS
+
+APRS-IS traffic is not always spec-conforming: stations may send malformed or
+vendor-specific payloads. The parser preserves these as opaque status packets
+where possible, so subscribers should not assume every packet has a recognized
+structured type.
 
 The `cmd/aprs-receive` command connects to APRS-IS with the default unverified
 read-only login and prints one decoded JSON object per packet:
@@ -280,6 +263,8 @@ directly. Sending requires a verified login and a `Software` value containing
 your one-word software name and version:
 
 ```go
+package main
+
 import (
 	"context"
 
@@ -287,22 +272,22 @@ import (
 	"github.com/hujiko/aprs-go/packet"
 )
 
-sender, err := aprsis.ConnectSender(ctx, aprsis.SenderConfig{
-	Callsign: "N0CALL",
-	// Set this to your own one-word application name and version.
-	Software: "my-tracker 2.3.1",
-})
-if err != nil {
-	return err
-}
-defer sender.Close()
+func sendPacket(ctx context.Context) error {
+	sender, err := aprsis.ConnectSender(ctx, aprsis.SenderConfig{
+		Callsign: "N0CALL",
+		// Set this to your own one-word application name and version.
+		Software: "my-tracker 2.3.1",
+	})
+	if err != nil {
+		return err
+	}
+	defer sender.Close()
 
-status := &packet.StatusPacket{
-	Base: packet.Base{Header: packet.Header{Source: "N0CALL", Destination: "APRS"}},
-	Status:        "Testing aprs-go",
-}
-if err := sender.SendPacket(status); err != nil {
-	return err
+	status := &packet.StatusPacket{
+		Base: packet.Base{Header: packet.Header{Source: "N0CALL", Destination: "APRS"}},
+		Status: "Testing aprs-go",
+	}
+	return sender.SendPacket(status)
 }
 ```
 
@@ -312,13 +297,14 @@ text.
 
 ## Connect to an APRS-IS stream
 
-The library can also connect to an APRS-IS server and return decoded packets
-one at a time. With no callsign set, it uses the standard unverified read-only
-login. Set `Callsign` to use your APRS-IS login; its passcode is generated
-automatically. `Software` is required and must contain a one-word name and
-version separated by a space. Replace the example value with your application
-name and version. `Connect` waits for the server's login response and returns
-an error if the server rejects the login.
+The library can also connect to an APRS-IS server and return a `tnc2.ParseResult`
+for each packet. It contains the decoded packet along with its decoder status
+and any warnings. With no callsign set, the stream uses the standard unverified
+read-only login. Set `Callsign` to use your APRS-IS login; its passcode is
+generated automatically. `Software` is required and must contain a one-word
+name and version separated by a space. Replace the example value with your
+application name and version. `Connect` waits for the server's login response
+and returns an error if the server rejects the login.
 
 ```go
 import (
@@ -330,6 +316,7 @@ import (
 
 	"github.com/hujiko/aprs-go/aprs-is"
 	"github.com/hujiko/aprs-go/packet"
+	"github.com/hujiko/aprs-go/tnc2"
 )
 
 func readFeed() {
@@ -352,13 +339,14 @@ func readFeed() {
 	defer stream.Close()
 
 	for {
-		packet, err := stream.Next()
+		result, err := stream.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			log.Fatal(err)
 		}
+		packet := result.Packet
 		line, err := tnc2.Marshal(packet)
 		if err != nil {
 			log.Fatal(err)

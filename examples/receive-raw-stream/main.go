@@ -36,9 +36,10 @@ func main() {
 
 	for {
 		// NextWithRaw returns raw as a string containing the original TNC2 line
-		// (without its line ending), plus the parsed packet. On a parse failure,
-		// packet is nil, err describes the problem, and raw still has the input.
-		raw, packet, err := stream.NextWithRaw()
+		// (without its line ending), plus a detailed parse result. On a parse
+		// failure, the result is empty, err describes the problem, and raw still
+		// has the input.
+		raw, result, err := stream.NextWithRaw()
 		if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 			return
 		}
@@ -56,8 +57,8 @@ func main() {
 
 		fmt.Printf("raw TNC2 line: %s\n", raw)
 
-		// packet implements packet.Packet. ParseStrict chooses a concrete
-		// struct based on the APRS data type; inspect that type to access fields.
+		packet := result.Packet
+		// packet implements packet.Packet. Inspect its concrete type to access fields.
 		common := packet.HeaderMetadata()
 		fmt.Printf("parsed %T: source=%s destination=%s\n",
 			packet, common.Source, common.Destination)

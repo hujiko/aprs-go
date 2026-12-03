@@ -6,7 +6,12 @@ import "time"
 type StatusPacket struct {
 	Base
 	// Status is the free-form status text after recognized metadata is removed.
+	// For an opaque status fallback, it contains the full original information
+	// field, including its unrecognized DTI.
 	Status string
+	// OpaqueFallback marks an information field exposed as opaque status data.
+	// Status contains the complete original bytes and Marshal emits them verbatim.
+	OpaqueFallback bool
 	// Timestamp is the APRS status timestamp, distinct from receive-time metadata in Base.
 	Timestamp *time.Time
 	// Maidenhead is the uppercase locator when present.

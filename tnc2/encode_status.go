@@ -7,6 +7,9 @@ import (
 )
 
 func encodeStatus(value *packet.StatusPacket) string {
+	if value.OpaqueFallback {
+		return value.Status
+	}
 	var builder strings.Builder
 	builder.WriteByte('>')
 	if value.Maidenhead != "" {

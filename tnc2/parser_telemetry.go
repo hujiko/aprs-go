@@ -1,6 +1,7 @@
 package tnc2
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -35,12 +36,12 @@ func decodeTelemetry(packet *telemetryPacket, info string) (partial bool) {
 	parts := strings.SplitN(rest, ",", 7)
 	for index, value := range parts {
 		if index < 5 {
-			if len(value) != 3 {
+			if !looksLikeTelemetryNumber(value) {
 				packet.Comment = strings.Join(parts[index:], ",")
 				return
 			}
 			number, err := strconv.ParseFloat(value, 64)
-			if err != nil || number < 0 || number > 999 {
+			if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
 				return true
 			}
 			packet.Values = append(packet.Values, number)
@@ -58,4 +59,15 @@ func decodeTelemetry(packet *telemetryPacket, info string) (partial bool) {
 		return false
 	}
 	return false
+}
+
+// looksLikeTelemetryNumber distinguishes a malformed numeric field from the
+// free-form comment that may follow the analog values. APRS 1.2 encourages
+// receivers to accept variable-width decimal values, including negatives.
+func looksLikeTelemetryNumber(value string) bool {
+	if value == "" {
+		return true
+	}
+	first := value[0]
+	return (first >= '0' && first <= '9') || first == '-' || first == '+' || first == '.'
 }

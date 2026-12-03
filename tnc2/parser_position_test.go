@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// TestLatePositionIdentifier checks that a nonstandard information field with free text before a
-// position DTI remains an unknown generic packet and is not decoded as a position packet.
+// TestLatePositionIdentifier checks that free text before a position DTI remains an opaque status
+// packet and is not incorrectly decoded as a position packet.
 func TestLatePositionIdentifier(t *testing.T) {
 	line := "N0CALL>APRS:via-digi!4903.50N/07201.75W>comment"
 	result, err := ParseDetailed(line)
@@ -15,11 +15,11 @@ func TestLatePositionIdentifier(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := result.Packet
-	if result.Status != DecodeUnknown {
-		t.Fatalf("decode status = %q, want %q", result.Status, DecodeUnknown)
+	if result.Status != DecodeOpaque {
+		t.Fatalf("decode status = %q, want %q", result.Status, DecodeOpaque)
 	}
-	if _, ok := p.(*GenericPacket); !ok {
-		t.Fatalf("packet = %T, want *GenericPacket", p)
+	if status, ok := p.(*StatusPacket); !ok || !status.OpaqueFallback || status.Status != "via-digi!4903.50N/07201.75W>comment" {
+		t.Fatalf("packet = %#v, want opaque status with original information", p)
 	}
 	if _, ok := p.(*PositionPacket); ok {
 		t.Fatalf("late position DTI was decoded as a valid position: %#v", p)

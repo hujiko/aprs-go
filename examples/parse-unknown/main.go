@@ -16,20 +16,22 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// An unrecognized packet is returned as *packet.GenericPacket. tnc2.Marshal preserves its data.
-	generic := result.Packet.(*packetmodel.GenericPacket)
-	printHeader(generic)
+	// An unrecognized packet is returned as an opaque StatusPacket. Its status
+	// field preserves the complete information field, including the unknown DTI.
+	status := result.Packet.(*packetmodel.StatusPacket)
+	printHeader(&status.Base)
 	fmt.Printf("decode status: %s\n", result.Status)
+	fmt.Printf("opaque fallback: %t\n", status.OpaqueFallback)
 	fmt.Println(mustMarshal(result.Packet))
 }
 
-// printHeader prints the common source, destination, and path fields from packet.
-func printHeader(packet *packetmodel.GenericPacket) {
+// printHeader prints common packet header metadata.
+func printHeader(packet *packetmodel.Base) {
 	fmt.Printf("header: source=%q destination=%q path=%v data-type=%q timestamp=%v\n",
 		packet.Source,      // Source station: "N0CALL".
 		packet.Destination, // Destination: "APRS".
 		packet.Path,        // Header path: empty because this sample has no path entries.
-		packet.DataTypeID,  // Unrecognized data type marker: "~".
+		packet.DataTypeID,  // Original unrecognized data type marker: "~".
 		packet.ReceivedAt,  // Receive timestamp metadata is not carried in the TNC2 input line.
 	)
 }

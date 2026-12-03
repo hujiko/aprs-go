@@ -71,14 +71,14 @@ func main() {
 		connectedAt := time.Now()
 
 		for ctx.Err() == nil {
-			packet, err := stream.Next()
+			result, err := stream.Next()
 			if err != nil {
 				if ctx.Err() == nil && !errors.Is(err, io.EOF) {
 					log.Printf("APRS-IS stream: %v", err)
 				}
 				break
 			}
-			message, ok := packet.(*packetmodel.MessagePacket)
+			message, ok := result.Packet.(*packetmodel.MessagePacket)
 			if !ok || message.Ack != "" || message.Reject != "" {
 				continue
 			}

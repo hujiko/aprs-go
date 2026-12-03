@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var areaDescriptorPattern = regexp.MustCompile(`([0-9])([0-9]{2})/([0-9A-Fa-f])([0-9]{2})`)
@@ -31,7 +32,7 @@ func decodePosition(packet *positionPacket, info string) error {
 		if len(data) < 7 {
 			return errors.New("aprs: timestamped position is too short")
 		}
-		stamp, typ, err := parseTimestamp(data[:7])
+		stamp, typ, err := parsePositionTimestamp(data[:7])
 		if err != nil {
 			return err
 		}
@@ -39,6 +40,26 @@ func decodePosition(packet *positionPacket, info string) error {
 		data = data[7:]
 	}
 	return decodePositionPayload(packet, data)
+}
+
+// parsePositionTimestamp accepts the standard APRS timestamp forms and a
+// common legacy variant that uses a z suffix for HHMMSS. The legacy form is
+// considered only when the standard DDHHMMz interpretation is invalid, and
+// is returned as an HMS timestamp so marshaling uses the standard h suffix.
+func parsePositionTimestamp(value string) (time.Time, byte, error) {
+	stamp, typ, err := parseTimestamp(value)
+	if err == nil || len(value) != 7 || value[6] != 'z' {
+		return stamp, typ, err
+	}
+	hour, hourErr := strconv.Atoi(value[:2])
+	minute, minuteErr := strconv.Atoi(value[2:4])
+	second, secondErr := strconv.Atoi(value[4:6])
+	if hourErr != nil || minuteErr != nil || secondErr != nil || hour > 23 || minute > 59 || second > 59 {
+		return time.Time{}, typ, err
+	}
+	now := time.Now().UTC()
+	year, month, day := now.Date()
+	return time.Date(year, month, day, hour, minute, second, 0, time.UTC), 'h', nil
 }
 
 // decodePositionPayload parses position payload fields without changing packet

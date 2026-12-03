@@ -2,22 +2,22 @@ package tnc2
 
 import "testing"
 
-func TestParsedPacketsKeepOnlyPublicInformationFields(t *testing.T) {
+func TestParsedOpaqueStatusCanBeEditedAndReencoded(t *testing.T) {
 	result, err := ParseDetailed("N0CALL>APRS:~old")
 	if err != nil {
 		t.Fatal(err)
 	}
-	generic := result.Packet.(*GenericPacket)
-	if generic.UnparsedInfo != "old" {
-		t.Fatalf("UnparsedInfo = %q, want payload %q", generic.UnparsedInfo, "old")
+	status := result.Packet.(*StatusPacket)
+	if !status.OpaqueFallback || status.Status != "~old" {
+		t.Fatalf("opaque status = %+v, want original information field", status)
 	}
-	if got, want := packetString(generic), "N0CALL>APRS:~old"; got != want {
+	if got, want := packetString(status), "N0CALL>APRS:~old"; got != want {
 		t.Fatalf("String() = %q, want %q", got, want)
 	}
 
-	generic.UnparsedInfo = "edited"
-	if got, want := packetString(generic), "N0CALL>APRS:~edited"; got != want {
-		t.Fatalf("edited UnparsedInfo = %q, want %q", got, want)
+	status.Status = "~edited"
+	if got, want := packetString(status), "N0CALL>APRS:~edited"; got != want {
+		t.Fatalf("edited status = %q, want %q", got, want)
 	}
 }
 

@@ -156,11 +156,11 @@ func TestParsePastedPacketTypes(t *testing.T) {
 			},
 		},
 		{
-			name:   "position-like packet preserved as generic",
+			name:   "malformed position-like packet preserved as opaque status",
 			prefix: "OE8NDR-11>APMI06",
 			check: func(t *testing.T, p Packet) {
-				if _, ok := p.(*GenericPacket); !ok {
-					t.Errorf("packet type = %T, want *GenericPacket", p)
+				if status, ok := p.(*StatusPacket); !ok || !status.OpaqueFallback {
+					t.Errorf("packet type = %T, want opaque *StatusPacket", p)
 				}
 			},
 		},

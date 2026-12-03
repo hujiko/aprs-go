@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hujiko/aprs-go/tnc2"
 )
 
 type nilCommonPacket struct{}
@@ -78,10 +80,11 @@ func TestStreamNextSkipsNoticesAndFilteredPackets(t *testing.T) {
 	defer peer.Close()
 	comments := make([]string, 0, 1)
 	stream.onComment = func(line string) { comments = append(comments, line) }
-	packet, err := stream.Next()
+	result, err := stream.Next()
 	if err != nil {
 		t.Fatal(err)
 	}
+	packet := result.Packet
 	status, ok := packet.(*StatusPacket)
 	if !ok || status.Status != "status" {
 		t.Fatalf("Next() = %#v, want matching status packet", packet)
@@ -113,6 +116,63 @@ func TestStreamNextReturnsParseAndReadErrors(t *testing.T) {
 		t.Error("Next() on failing reader succeeded")
 	}
 	peer.Close()
+}
+
+func TestStreamPreservesUnknownAndPartiallyDecodedPackets(t *testing.T) {
+	input := "N0CALL>BEACON:opaque beacon payload\r\nN1CALL>APRS:~unknown payload\r\n"
+	stream, peer := streamForReader(strings.NewReader(input), PacketFilter{})
+	defer peer.Close()
+
+	for _, want := range []struct {
+		line        string
+		destination string
+		dti         string
+	}{
+		{"N0CALL>BEACON:opaque beacon payload", "BEACON", "o"},
+		{"N1CALL>APRS:~unknown payload", "APRS", "~"},
+	} {
+		line, result, err := stream.NextWithRaw()
+		if err != nil {
+			t.Fatalf("NextWithRaw() for %q: %v", want.line, err)
+		}
+		if line != want.line {
+			t.Fatalf("NextWithRaw() line = %q, want %q", line, want.line)
+		}
+		if got := result.Packet.HeaderMetadata().Destination; got != want.destination {
+			t.Errorf("packet destination = %q, want %q", got, want.destination)
+		}
+		if got := result.Packet.PacketType(); got != want.dti {
+			t.Errorf("packet DTI = %q, want %q", got, want.dti)
+		}
+	}
+}
+
+func TestStreamPreservesTrailingPacketWhitespace(t *testing.T) {
+	want := "N0CALL>APRS:~opaque payload "
+	stream, peer := streamForReader(strings.NewReader(want+"\r\n"), PacketFilter{})
+	defer peer.Close()
+
+	line, result, err := stream.NextWithRaw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line != want {
+		t.Fatalf("NextWithRaw() line = %q, want %q", line, want)
+	}
+	status, ok := result.Packet.(*StatusPacket)
+	if !ok || !status.OpaqueFallback {
+		t.Fatalf("packet = %#v, want opaque StatusPacket", result.Packet)
+	}
+	if got := status.Status; got != "~opaque payload " {
+		t.Errorf("opaque status = %q, want trailing space preserved", got)
+	}
+	got, err := tnc2.Marshal(result.Packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("Marshal(packet) = %q, want %q", got, want)
+	}
 }
 
 // TestStreamNextReturnsContextErrorAndHandlesNil checks that calling Next on a nil Stream reports
@@ -184,12 +244,12 @@ func TestConnectUsesDefaultsAndReadsPackets(t *testing.T) {
 	if got := <-comments; got != "# logresp N0CALL unverified, server TEST" {
 		t.Errorf("login response comment = %q", got)
 	}
-	packet, err := stream.Next()
+	result, err := stream.Next()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, ok := packet.(*StatusPacket); !ok || status.Status != "online" {
-		t.Fatalf("stream packet = %#v", packet)
+	if status, ok := result.Packet.(*StatusPacket); !ok || status.Status != "online" {
+		t.Fatalf("stream packet = %#v", result.Packet)
 	}
 	if err := stream.Close(); err != nil {
 		t.Errorf("Close() = %v", err)

@@ -13,16 +13,7 @@ func decodeObject(packet *objectPacket, info string) error {
 	if len(info) < 10 {
 		return errors.New("aprs: object packet is too short")
 	}
-	marker := -1
-	if len(info) > 10 && (info[10] == '*' || info[10] == '_') {
-		marker = 10
-	}
-	for index := 1; marker < 0 && index < 10 && index < len(info); index++ {
-		if info[index] == '*' || info[index] == '_' {
-			marker = index
-			break
-		}
-	}
+	marker := objectMarkerIndex(info)
 	if marker < 0 || len(info) < marker+8 {
 		return errors.New("aprs: object marker or timestamp is missing")
 	}
@@ -37,6 +28,18 @@ func decodeObject(packet *objectPacket, info string) error {
 		return err
 	}
 	return nil
+}
+
+func objectMarkerIndex(info string) int {
+	if len(info) > 10 && (info[10] == '*' || info[10] == '_') {
+		return 10
+	}
+	for index := 1; index < 10 && index < len(info); index++ {
+		if info[index] == '*' || info[index] == '_' {
+			return index
+		}
+	}
+	return -1
 }
 
 // decodeMessage extracts the addressee, text, and optional message number from

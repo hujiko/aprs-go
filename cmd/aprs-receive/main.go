@@ -50,7 +50,7 @@ func readLive(ctx context.Context, server, callsign string, errorsOnly bool) err
 	fmt.Fprintf(os.Stderr, "connected to %s; waiting for APRS-IS packets\n", server)
 
 	for {
-		line, packet, err := stream.NextWithRaw()
+		line, result, err := stream.NextWithRaw()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -74,7 +74,7 @@ func readLive(ctx context.Context, server, callsign string, errorsOnly bool) err
 			continue
 		}
 
-		encoded, err := json.Marshal(packet)
+		encoded, err := json.Marshal(result.Packet)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "encode parsed packet: %v\n", err)
 			continue

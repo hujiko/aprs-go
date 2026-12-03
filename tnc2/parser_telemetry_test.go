@@ -29,9 +29,9 @@ func TestTelemetrySequenceDigitalAndComment(t *testing.T) {
 			t.Errorf("roundtrip = %q, want %q", got, line)
 		}
 	}
-	p, _ := ParseStrict("N0CALL>APRS:T#001,001,002,003,00000000,not-digital")
+	p, _ := ParseStrict("N0CALL>APRS:T#001,001,002,003,004,005,abcdefgh")
 	tlm := p.(*TelemetryPacket)
-	if tlm.Bits != "" || len(tlm.Values) != 3 || tlm.Comment != "00000000,not-digital" {
+	if tlm.Bits != "" || len(tlm.Values) != 5 || tlm.Comment != "abcdefgh" {
 		t.Errorf("invalid digital field interpreted: %+v", tlm)
 	}
 }
@@ -128,11 +128,13 @@ func TestTelemetryDecoderClassifiesInvalidAndCommentData(t *testing.T) {
 	}
 }
 
-// TestParseRejectsMalformedTelemetry verifies that strict parsing reports invalid
-// telemetry values instead of returning a partially decoded packet.
-func TestParseRejectsMalformedTelemetry(t *testing.T) {
+// TestMalformedTelemetryUsesOpaqueStatusFallback verifies that a malformed known DTI is preserved
+// as opaque status data instead of failing strict parsing or losing bytes.
+func TestMalformedTelemetryUsesOpaqueStatusFallback(t *testing.T) {
 	line := "N0CALL>APRS:T#123,001,12x"
-	if packet, err := ParseStrict(line); err == nil || packet != nil {
-		t.Errorf("ParseStrict(%q) = %v, %v; want an error", line, packet, err)
+	packet, err := ParseStrict(line)
+	status, ok := packet.(*StatusPacket)
+	if err != nil || !ok || !status.OpaqueFallback || status.Status != "T#123,001,12x" {
+		t.Errorf("ParseStrict(%q) = %#v, %v; want opaque status preserving information", line, packet, err)
 	}
 }

@@ -48,7 +48,7 @@ func main() {
 
 	for {
 		// Packets that do not match the filter are skipped by Next.
-		packet, err := stream.Next()
+		result, err := stream.Next()
 		if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 			return
 		}
@@ -57,13 +57,13 @@ func main() {
 		}
 
 		// Common header fields are available on every parsed packet.
+		packet := result.Packet
 		common := packet.HeaderMetadata()
 		fmt.Printf("%s from %s to %s\n", packet.PacketType(), common.Source, common.Destination)
 
-		// Next returns the Packet interface. ParseStrict creates a different concrete
-		// struct for each APRS packet type; this type switch checks which one
-		// arrived so the matching struct's fields can be accessed. The filter
-		// allows both messages and positions.
+		// The packet field is a Packet interface. This type switch checks which
+		// concrete struct arrived so its decoded fields can be accessed. The
+		// filter allows both messages and positions.
 		switch typedPacket := packet.(type) {
 		case *packetmodel.MessagePacket:
 			fmt.Printf("message for %s: %q (ID %s)\n", typedPacket.Addressee, typedPacket.Text, typedPacket.MessageID)

@@ -1,6 +1,9 @@
 package tnc2
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestMoreNMEASentenceDecoders parses GLL, VHW, and GNS sentences to exercise latitude/longitude,
 // true/magnetic heading, speed, fix mode, satellite count, DOP, altitude, and geoid separation
@@ -34,28 +37,25 @@ func TestMoreNMEASentenceDecoders(t *testing.T) {
 	assertExactError(t, err, "aprs: malformed NMEA sentence")
 }
 
-// TestInvalidMaidenheadBeaconsRemainUnparsed checks incomplete locators, invalid locator
+// TestInvalidMaidenheadBeaconsUseOpaqueStatusFallback checks incomplete locators, invalid locator
 // characters, out-of-range field values, and locators with unsupported extra precision. Each line
-// must parse without a top-level error but remain a GenericPacket whose UnparsedInfo contains the
-// payload after the DTI.
-func TestInvalidMaidenheadBeaconsRemainUnparsed(t *testing.T) {
+// is preserved as an opaque status packet because it does not match the Maidenhead format.
+func TestInvalidMaidenheadBeaconsUseOpaqueStatusFallback(t *testing.T) {
 	for _, info := range []string{"[IO91", "[IO9]", "[ZZ99]", "[IO91SXZZ]"} {
 		result, err := ParseDetailed("N0CALL>APRS:" + info)
 		if err != nil {
 			t.Fatalf("ParseDetailed(%q): %v", info, err)
 		}
-		generic, ok := result.Packet.(*GenericPacket)
-		if !ok || generic.UnparsedInfo != info[1:] {
-			t.Errorf("ParseDetailed(%q) = %#v, want generic packet", info, result.Packet)
+		status, ok := result.Packet.(*StatusPacket)
+		if !ok || !status.OpaqueFallback || status.Status != info {
+			t.Errorf("ParseDetailed(%q) = %#v, want opaque status preserving information", info, result.Packet)
 		}
 	}
 }
 
-// TestNestedThirdPartyDepthFallsBackToGeneric wraps a status packet in more third-party layers than
-// the parser's nesting limit. It checks the supported outer depth is represented as
-// ThirdPartyPacket values, the inner payload safely falls back to GenericPacket, and formatting
-// preserves the original nesting exactly.
-func TestNestedThirdPartyDepthFallsBackToGeneric(t *testing.T) {
+// TestNestedThirdPartyDepthFallsBackToOpaqueStatus wraps a status packet in more third-party layers
+// than the parser's nesting limit. The malformed outer format is preserved as opaque status data.
+func TestNestedThirdPartyDepthFallsBackToOpaqueStatus(t *testing.T) {
 	line := "N1CALL>APRS:>status"
 	for i := 0; i < 18; i++ {
 		line = "N0CALL>APRS:}" + line
@@ -65,23 +65,9 @@ func TestNestedThirdPartyDepthFallsBackToGeneric(t *testing.T) {
 		t.Fatal(err)
 	}
 	packet := result.Packet
-	if _, ok := packet.(*ThirdPartyPacket); !ok {
-		t.Fatalf("deeply nested packet = %T, want outer third-party packet", packet)
-	}
-	depth := 0
-	for current := packet; ; {
-		thirdParty, ok := current.(*ThirdPartyPacket)
-		if !ok {
-			if _, ok := current.(*GenericPacket); !ok {
-				t.Errorf("innermost packet = %T, want preserved generic packet", current)
-			}
-			break
-		}
-		depth++
-		current = thirdParty.Inner
-	}
-	if depth != 16 {
-		t.Errorf("parsed third-party depth = %d, want 16 before safe fallback", depth)
+	status, ok := packet.(*StatusPacket)
+	if !ok || !status.OpaqueFallback || status.Status != line[strings.IndexByte(line, ':')+1:] {
+		t.Fatalf("deeply nested packet = %#v, want opaque status preserving outer information", packet)
 	}
 	if got := packetString(packet); got != line {
 		t.Errorf("deep nesting roundtrip = %q, want %q", got, line)
@@ -89,29 +75,46 @@ func TestNestedThirdPartyDepthFallsBackToGeneric(t *testing.T) {
 }
 
 // TestMalformedPacketTypesPreserveRawData supplies malformed payloads for several known DTIs plus
-// an unknown DTI and checks whether each remains generic or is retained as raw weather. Every
-// fallback must preserve the information bytes, and every packet must format back to the original
-// TNC2 line.
+// an unknown DTI. Malformed formats must use an opaque status fallback, while the defined raw
+// weather form remains typed. Every packet must format back to the original TNC2 line.
 func TestMalformedPacketTypesPreserveRawData(t *testing.T) {
 	cases := []struct {
 		line string
 		kind string
 	}{
 		{"N0CALL>APRS:!bad", "raw-weather"},
-		{"N0CALL>APRS:=bad", "generic"},
-		{"N0CALL>APRS:@bad", "generic"},
-		{"N0CALL>APRS:_bad", "generic"},
-		{"N0CALL>APRS:)A!bad", "generic"},
-		{"N0CALL>APRS:}bad", "generic"},
-		{"N0CALL>APRS:{A", "generic"},
-		{"N0CALL>APRS:;bad", "generic"},
-		{"N0CALL>APRS:$bad", "raw-weather"},
-		{"N0CALL>123456:'bad", "generic"},
-		{"N0CALL>APRS:unknown", "generic"},
+		{"N0CALL>APRS:=bad", "opaque-status"},
+		{"N0CALL>APRS:@bad", "opaque-status"},
+		{"N0CALL>APRS:_bad", "opaque-status"},
+		{"N0CALL>APRS:)A!bad", "opaque-status"},
+		{"N0CALL>APRS:}bad", "opaque-status"},
+		{"N0CALL>APRS:{A", "opaque-status"},
+		{"N0CALL>APRS:;bad", "opaque-status"},
+		{"N0CALL>APRS:$bad", "opaque-status"},
+		{"N0CALL>123456:'bad", "opaque-status"},
+		{"N0CALL>APRS:unknown", "opaque-status"},
 	}
 	for _, tc := range cases {
-		if packet, err := ParseStrict(tc.line); err == nil || packet != nil {
-			t.Errorf("ParseStrict(%q) = %v, %v; want an error", tc.line, packet, err)
+		if tc.kind == "opaque-status" {
+			packet, err := ParseStrict(tc.line)
+			if err != nil {
+				t.Errorf("ParseStrict(%q) error = %v; want opaque status fallback", tc.line, err)
+			} else if _, ok := packet.(*StatusPacket); !ok {
+				t.Errorf("ParseStrict(%q) = %T, want *StatusPacket", tc.line, packet)
+			}
+		} else {
+			packet, err := ParseStrict(tc.line)
+			if tc.kind == "raw-weather" {
+				if err != nil {
+					t.Errorf("ParseStrict(%q): %v; want opaque raw-weather packet", tc.line, err)
+				} else if _, ok := packet.(*RawWeatherPacket); !ok {
+					t.Errorf("ParseStrict(%q) = %T, want raw weather", tc.line, packet)
+				}
+			} else if err != nil {
+				t.Errorf("ParseStrict(%q) error = %v; want opaque status fallback", tc.line, err)
+			} else if _, ok := packet.(*StatusPacket); !ok {
+				t.Errorf("ParseStrict(%q) = %T, want opaque status", tc.line, packet)
+			}
 		}
 		result, err := ParseDetailed(tc.line)
 		if err != nil {
@@ -123,10 +126,10 @@ func TestMalformedPacketTypesPreserveRawData(t *testing.T) {
 			if _, ok := packet.(*RawWeatherPacket); !ok {
 				t.Errorf("ParseStrict(%q) = %T, want raw weather", tc.line, packet)
 			}
-		case "generic":
-			generic, ok := packet.(*GenericPacket)
-			if !ok || generic.UnparsedInfo == "" {
-				t.Errorf("ParseStrict(%q) = %#v, want preserved generic packet", tc.line, packet)
+		case "opaque-status":
+			status, ok := packet.(*StatusPacket)
+			if !ok || !status.OpaqueFallback || status.Status != tc.line[infoStart(tc.line):] {
+				t.Errorf("ParseDetailed(%q) = %#v, want opaque status", tc.line, packet)
 			}
 		}
 		if got := packetString(packet); got != tc.line {

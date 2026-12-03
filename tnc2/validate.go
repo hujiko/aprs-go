@@ -213,7 +213,7 @@ func validatePayloadDepth(value packetmodel.Packet, depth int) error {
 			return fmt.Errorf("aprs: invalid telemetry sequence %q", value.Sequence)
 		}
 		for _, number := range value.Values {
-			if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number > 999 {
+			if math.IsNaN(number) || math.IsInf(number, 0) {
 				return fmt.Errorf("aprs: invalid telemetry value %g", number)
 			}
 		}
@@ -241,6 +241,19 @@ func validatePayloadDepth(value packetmodel.Packet, depth int) error {
 		}
 		return validateWeatherData(&value.WeatherData, "mph")
 	case *packetmodel.StatusPacket:
+		if value.OpaqueFallback {
+			if len(value.DataTypeID) != 1 || strings.ContainsAny(string(value.DataTypeID), "\r\n") {
+				return fmt.Errorf("aprs: opaque status DTI must be one byte without line breaks, got %q", value.DataTypeID)
+			}
+			if value.Status == "" || value.Status[0] != value.DataTypeID[0] || strings.ContainsAny(value.Status, "\r\n") {
+				return errors.New("aprs: opaque status must preserve its original information field without line breaks")
+			}
+			if value.Timestamp != nil || value.Maidenhead != "" || value.SymbolTable != "" || value.SymbolID != "" ||
+				value.BeamHeading != nil || value.ERPCode != 0 || value.HeadingBeforeStatus {
+				return errors.New("aprs: opaque status fallback cannot include decoded status metadata")
+			}
+			return nil
+		}
 		if err := validateExpectedDTI(value.DataTypeID, packetmodel.DTIStatus); err != nil {
 			return err
 		}
